@@ -3266,6 +3266,125 @@ void InStream::quitscr(WORD color, const char *msg) {
     }
 }
 
+#include <string.h>
+
+char encode_table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \n\r\t\b\0";
+// BASE64 인코드 테이블
+// 뒤에 =, 공백문자들은 디코딩할때 문자열 체크 쉽게 하려고 하는거임. 
+
+bool at(int a, int i)
+{
+	return (a >> i) & 1;
+}
+
+void decode_4(const std::string& str, int offset, std::string& res, int* table) // offset부터 4바이트를 디코딩해서 res에 집어넣음. 
+{
+	int bin[24];
+	memset(bin, 0, sizeof bin);
+
+	int pos = 0;
+	while (pos < 4 && str[offset + pos] != '=') pos++;
+
+	int padding = 4 - pos;
+
+	for (int i = 0; i < pos; i++)
+	{
+		char ch = table[str[offset + i]];
+
+		for (int j = 0; j < 6; j++)
+		{
+			bin[6 * i + j] = at(ch, 5 - j);
+		}
+	}
+
+	for (int i = 0; i < 3 - padding; i++)
+	{
+		char ch = 0;
+		for (int j = 0; j < 8; j++)
+		{
+			ch |= (bin[8 * i + j] << (7 - j));
+		}
+		res.push_back(ch);
+	}
+}
+
+bool check_base64_string(const std::string& str)
+{
+	// 문자열이 base64에 들어가는 것들 + 패딩(=) 으로 이루어져있는지 검사
+
+	for (auto& ch : str)
+	{
+		if (ch == '=')
+			continue;
+
+		bool is_good = false;
+		for (int i = 0; i < sizeof encode_table; i++)
+		{
+			if (ch == encode_table[i])
+			{
+				is_good = true;
+				break;
+			}
+		}
+
+		if (!is_good)
+			return false;
+	}
+
+	return true;
+}
+
+bool check_base64_size(int size)
+{
+	return !(size % 4);
+}
+
+std::pair<int, int> find_decode_offset(const std::string& str)
+{
+	int i = 0;
+	while (i < str.length() && (str[i] == ' ' || str[i] == '\n' || str[i] == '\r' || str[i] == '\t' || str[i] == '\b' || str[i] == '\0')) i++;
+	int j = str.length() - 1;
+	while (j >= 0 && (str[j] == ' ' || str[j] == '\n' || str[j] == '\r' || str[j] == '\t' || str[j] == '\b' || str[j] == '\0')) j--;
+
+	return std::make_pair(i, j + 1);
+}
+
+void base64_decode(const std::string& str, std::string& res)
+{
+	if (!check_base64_string(str))
+		throw std::exception();
+
+	std::pair<int, int> offset = find_decode_offset(str);
+	const int& s = offset.first;
+	const int& e = offset.second;
+
+	if (!check_base64_size(e - s))
+		throw std::exception();
+
+	int table[256];
+	for (int i = 0; i < sizeof encode_table; i++)
+	{
+		table[encode_table[i]] = i;
+	}
+
+	int decoded_size = str.size() * 3 / 4 + 10; // 대충 계산해보는거임. 완벽할 필요 없음
+
+	res.clear();
+	res.reserve(decoded_size);
+
+	for (int i = s; i < e; i += 4)
+	{
+		decode_4(str, i, res, table);
+	}
+}
+
+std::string base64_decode(const std::string& str)
+{
+	std::string res;
+	base64_decode(str, res);
+	return res;
+}
+
 void InStream::reset(std::FILE *file) {
     if (opened && stdfile)
         quit(_fail, "Can't reset standard handle");
@@ -3273,27 +3392,34 @@ void InStream::reset(std::FILE *file) {
     if (opened)
         close();
 
-    if (!stdfile && NULL == file)
-        if (NULL == (file = testlib_fopen_(name.c_str(), "rb"))) {
-            if (mode == _output)
-                quits(_pe, std::string("Output file not found: \"") + name + "\"");
+    // ignore file parameter and always open StringInputStreamReader
 
-            if (mode == _answer)
-                quits(_fail, std::string("Answer file not found: \"") + name + "\"");
-        }
+    std::string input;
+    std::cin >> input;
+    std::string content = base64_decode(input);
+    reader = new StringInputStreamReader(content);
 
-    if (NULL != file) {
-        opened = true;
-        __testlib_set_binary(file);
+    // if (!stdfile && NULL == file)
+    //     if (NULL == (file = testlib_fopen_(name.c_str(), "rb"))) {
+    //         if (mode == _output)
+    //             quits(_pe, std::string("Output file not found: \"") + name + "\"");
 
-        if (stdfile)
-            reader = new FileInputStreamReader(file, name);
-        else
-            reader = new BufferedFileInputStreamReader(file, name);
-    } else {
-        opened = false;
-        reader = NULL;
-    }
+    //         if (mode == _answer)
+    //             quits(_fail, std::string("Answer file not found: \"") + name + "\"");
+    //     }
+
+    // if (NULL != file) {
+    //     opened = true;
+    //     __testlib_set_binary(file);
+
+    //     if (stdfile)
+    //         reader = new FileInputStreamReader(file, name);
+    //     else
+    //         reader = new BufferedFileInputStreamReader(file, name);
+    // } else {
+    //     opened = false;
+    //     reader = NULL;
+    // }
 }
 
 void InStream::init(std::string fileName, TMode type) {
@@ -4611,6 +4737,8 @@ static void __testlib_set_testset_and_group(int argc, char* argv[]) {
 }
 
 void registerGen(int argc, char *argv[], int randomGeneratorVersion) {
+    quitf(_fail, "registerGen() is disabled");
+
     if (randomGeneratorVersion < 0 || randomGeneratorVersion > 1)
         quitf(_fail, "Random generator version is expected to be 0 or 1.");
     random_t::version = randomGeneratorVersion;
@@ -4683,6 +4811,8 @@ void setAppesModeEncoding(std::string value) {
 }
 
 void registerInteraction(int argc, char *argv[]) {
+    quitf(_fail, "registerInteraction() is disabled");
+
     __testlib_ensuresPreconditions();
     __testlib_set_testset_and_group(argc, argv);
     TestlibFinalizeGuard::registered = true;
@@ -4736,6 +4866,8 @@ void registerInteraction(int argc, char *argv[]) {
 }
 
 void registerValidation() {
+    quitf(_fail, "registerValidation() is disabled");
+
     __testlib_ensuresPreconditions();
     TestlibFinalizeGuard::registered = true;
 
@@ -4856,7 +4988,11 @@ public:
     }
 } checker;
 
-void registerTestlibCmd(int argc, char *argv[]) {
+void registerTestlibCmd(int argc, char *_argv[]) {
+    // force inject dummy args
+    char* argv[4] = { _argv[0], "a", "a", "a" };
+    argc = 4;
+
     __testlib_ensuresPreconditions();
     __testlib_set_testset_and_group(argc, argv);
     TestlibFinalizeGuard::registered = true;
@@ -6220,6 +6356,8 @@ struct TestlibScorerGuard {
 } __testlib_scorer_guard;
 
 void registerScorer(int argc, char *argv[], std::function<double(std::vector<TestResult>)> scorer) {
+    quitf(_fail, "registerScorer() is disabled");
+
     /* Suppress unused. */
     (void)(argc), (void)(argv);
 
