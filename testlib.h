@@ -3266,124 +3266,16 @@ void InStream::quitscr(WORD color, const char *msg) {
     }
 }
 
-#include <string.h>
 
-char encode_table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \n\r\t\b\0";
-// BASE64 인코드 테이블
-// 뒤에 =, 공백문자들은 디코딩할때 문자열 체크 쉽게 하려고 하는거임. 
+extern "C" {
+    __attribute__((import_module("JOT_checker_v1"), import_name("read")))
+    uint32_t checker_read(uint32_t id, void* buffer, uint32_t size);
 
-bool at(int a, int i)
-{
-	return (a >> i) & 1;
+    __attribute__((import_module("JOT_checker_v1"), import_name("get_size")))
+    uint32_t checker_get_size(uint32_t id);
 }
 
-void decode_4(const std::string& str, int offset, std::string& res, int* table) // offset부터 4바이트를 디코딩해서 res에 집어넣음. 
-{
-	int bin[24];
-	memset(bin, 0, sizeof bin);
-
-	int pos = 0;
-	while (pos < 4 && str[offset + pos] != '=') pos++;
-
-	int padding = 4 - pos;
-
-	for (int i = 0; i < pos; i++)
-	{
-		char ch = table[str[offset + i]];
-
-		for (int j = 0; j < 6; j++)
-		{
-			bin[6 * i + j] = at(ch, 5 - j);
-		}
-	}
-
-	for (int i = 0; i < 3 - padding; i++)
-	{
-		char ch = 0;
-		for (int j = 0; j < 8; j++)
-		{
-			ch |= (bin[8 * i + j] << (7 - j));
-		}
-		res.push_back(ch);
-	}
-}
-
-bool check_base64_string(const std::string& str)
-{
-	// 문자열이 base64에 들어가는 것들 + 패딩(=) 으로 이루어져있는지 검사
-
-	for (auto& ch : str)
-	{
-		if (ch == '=')
-			continue;
-
-		bool is_good = false;
-		for (int i = 0; i < sizeof encode_table; i++)
-		{
-			if (ch == encode_table[i])
-			{
-				is_good = true;
-				break;
-			}
-		}
-
-		if (!is_good)
-			return false;
-	}
-
-	return true;
-}
-
-bool check_base64_size(int size)
-{
-	return !(size % 4);
-}
-
-std::pair<int, int> find_decode_offset(const std::string& str)
-{
-	int i = 0;
-	while (i < str.length() && (str[i] == ' ' || str[i] == '\n' || str[i] == '\r' || str[i] == '\t' || str[i] == '\b' || str[i] == '\0')) i++;
-	int j = str.length() - 1;
-	while (j >= 0 && (str[j] == ' ' || str[j] == '\n' || str[j] == '\r' || str[j] == '\t' || str[j] == '\b' || str[j] == '\0')) j--;
-
-	return std::make_pair(i, j + 1);
-}
-
-void base64_decode(const std::string& str, std::string& res)
-{
-	if (!check_base64_string(str))
-		throw std::exception();
-
-	std::pair<int, int> offset = find_decode_offset(str);
-	const int& s = offset.first;
-	const int& e = offset.second;
-
-	if (!check_base64_size(e - s))
-		throw std::exception();
-
-	int table[256];
-	for (int i = 0; i < sizeof encode_table; i++)
-	{
-		table[encode_table[i]] = i;
-	}
-
-	int decoded_size = str.size() * 3 / 4 + 10; // 대충 계산해보는거임. 완벽할 필요 없음
-
-	res.clear();
-	res.reserve(decoded_size);
-
-	for (int i = s; i < e; i += 4)
-	{
-		decode_4(str, i, res, table);
-	}
-}
-
-std::string base64_decode(const std::string& str)
-{
-	std::string res;
-	base64_decode(str, res);
-	return res;
-}
+int now_id = 0;
 
 void InStream::reset(std::FILE *file) {
     if (opened && stdfile)
@@ -3395,9 +3287,11 @@ void InStream::reset(std::FILE *file) {
     // ignore file parameter and always open StringInputStreamReader
 
     std::string input;
-    std::cin >> input;
-    std::string content = base64_decode(input);
-    reader = new StringInputStreamReader(content);
+    uint32_t size = checker_get_size(now_id);
+    input.resize(size);
+    checker_read(now_id, (void*)input.data(), size);
+    reader = new StringInputStreamReader(input);
+    now_id++;
 
     // if (!stdfile && NULL == file)
     //     if (NULL == (file = testlib_fopen_(name.c_str(), "rb"))) {
